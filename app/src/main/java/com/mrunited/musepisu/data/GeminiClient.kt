@@ -33,6 +33,9 @@ object GeminiSettings {
     const val DEFAULT_MODEL = "gemini-helium"
     private const val OLD_DEFAULT_MODEL = "gemini-3.8-flash"
 
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
@@ -63,6 +66,7 @@ object GeminiSettings {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .putString("data", Base64.encodeToString(data, Base64.NO_WRAP))
+            .putBoolean("key_verified", false)
             .apply()
     }
 
