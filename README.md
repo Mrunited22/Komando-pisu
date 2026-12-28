@@ -44,3 +44,4 @@ Google mengubah nama/kuota model gratis.
 - Tombol headset tergantung headset/Android; cadangan widget dan
   notifikasi.
 
+
