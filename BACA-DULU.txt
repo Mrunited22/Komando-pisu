@@ -30,7 +30,7 @@ akun-akun Muse pekerjanya.
    Kunci tersimpan terenkripsi Android Keystore di HP ini saja,
    tidak ikut backup, jangan kirim kunci ke chat.
 
-Model bawaan `gemini-helium` lewat Interactions API (jalur curl quickstart AI Studio), bisa diganti di pengaturan bila
+Tanpa API key pun langsung bisa dipakai: akun Muse utama jadi mandor. Gemini Helium lewat Interactions API hanya pilihan tambahan bila kunci API dimasukkan dan tesnya berhasil, bisa diganti di pengaturan bila
 Google mengubah nama/kuota model gratis.
 
 ## Batas jujur

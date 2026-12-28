@@ -154,6 +154,7 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
     var currentRun by remember { mutableStateOf<CommandRun?>(null) }
     var history by remember { mutableStateOf(CommandHistoryStore.load(context)) }
     var headsetOn by remember { mutableStateOf(false) }
+    var geminiReady by remember { mutableStateOf(GeminiSettings.isVerified(context)) }
     var speechRate by remember { mutableStateOf(1.0f) }
     var queueJob by remember { mutableStateOf<Job?>(null) }
 
@@ -193,6 +194,21 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
         vault.saveState(next)
     }
 
+    fun mainAccount() =
+        accounts.firstOrNull { it.id == appState.commandMainSlotId }
+            ?: accounts.firstOrNull { it.id in appState.commandSelectedIds }
+            ?: accounts.firstOrNull()
+
+    suspend fun askMainAccount(prompt: String): String {
+        val main = mainAccount()
+            ?: throw IllegalStateException("Belum ada akun Muse. Import backup Musepisu dulu bro.")
+        val serviceUrl = appState.services.firstOrNull { it.id == "museai" }?.url
+            ?: "https://muse.ai"
+        return runCommandOnAccount(
+            context, vault, hiddenWebView, main, serviceUrl, prompt
+        ) { s -> status = "${main.label} (mandor): $s" }
+    }
+
     fun execute(command: String) {
         val text = command.trim()
         if (text.isBlank() || running) return
@@ -209,23 +225,38 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
             }
         }
         running = true
-        status = "Gemini membagi tugas..."
+        status = if (geminiReady) "Gemini membagi tugas..." else "Mandor Muse membagi tugas..."
         queueJob = scope.launch {
             try {
                 if (lower.contains("pendapatmu") || lower.contains("menurutmu")) {
                     val results = history.firstOrNull()?.items
                         ?.joinToString("\n\n") { "${it.label}: ${it.text}" }.orEmpty()
-                    val answer = GeminiClient.opinion(context, text, results)
-                    status = "Gemini menjawab"
+                    val answer = if (geminiReady) {
+                        GeminiClient.opinion(context, text, results)
+                    } else {
+                        askMainAccount(
+                            "Kamu mandor KomandoPisu. Bos bertanya: \"$text\"\n" +
+                                "Hasil kerja akun Muse:\n${results.take(8000)}\n" +
+                                "Jawab singkat bahasa Indonesia santai untuk dibacakan, beri pendapat dan alasan."
+                        )
+                    }
+                    status = if (geminiReady) "Gemini menjawab" else "Mandor Muse menjawab"
                     speak(answer)
                     return@launch
                 }
                 val roster = accounts.map {
                     Triple(it.id, it.label, appState.commandRoles[it.id].orEmpty())
                 }
-                val plan = GeminiClient.plan(context, text, roster)
+                val plan = if (geminiReady) {
+                    GeminiClient.plan(context, text, roster)
+                } else {
+                    GeminiClient.parsePlan(
+                        askMainAccount(GeminiClient.planPrompt(text, roster)), roster
+                    )
+                }
                 if (plan.assignments.isEmpty()) {
-                    status = "Gemini menjawab langsung"
+                    status = if (geminiReady) "Gemini menjawab langsung"
+                        else "Mandor Muse menjawab langsung"
                     speak(plan.directAnswer.ifBlank { plan.reply })
                     return@launch
                 }
@@ -265,7 +296,11 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                     "${it.label} (${it.status}): ${it.text.ifBlank { it.error }}"
                 }
                 val summary = try {
-                    GeminiClient.summarize(context, results)
+                    if (geminiReady) GeminiClient.summarize(context, results)
+                    else askMainAccount(
+                        "Ringkas hasil kerja akun Muse berikut untuk dibacakan ke bos, " +
+                            "maksimal 5 kalimat bahasa Indonesia santai:\n${results.take(8000)}"
+                    )
                 } catch (_: Exception) {
                     "Semua tugas selesai, Bos. Hasil lengkap ada di kartu hasil."
                 }
@@ -386,7 +421,7 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                 Text("KOMANDOPISU", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Text("Selamat datang, Bos", color = ink, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
-                    "${accounts.size} akun terhubung · Gemini mandor",
+                    "${accounts.size} akun terhubung · " + if (geminiReady) "Gemini mandor" else "Mandor Muse, tanpa API key",
                     color = muted, fontSize = 13.sp
                 )
             }
@@ -410,7 +445,7 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                     contentAlignment = Alignment.Center
                 ) { Text("G", fontWeight = FontWeight.ExtraBold, color = Navy) }
                 Column(Modifier.padding(start = 12.dp)) {
-                    Text("Gemini  ·  MANDOR", color = ink, fontWeight = FontWeight.Bold)
+                    Text(if (geminiReady) "Gemini  ·  MANDOR" else "Mandor Muse  ·  TANPA API KEY", color = ink, fontWeight = FontWeight.Bold)
                     Text(status, color = muted, fontSize = 13.sp)
                 }
             }
@@ -519,7 +554,7 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                 Text("Papan Komando", color = ink)
             }
             TextButton(onClick = { showGemini = true }) {
-                Text("Gemini", color = ink)
+                Text("Mandor", color = ink)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -552,17 +587,19 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
         var modelInput by remember { mutableStateOf(GeminiSettings.model(context)) }
         var testStatus by remember {
             mutableStateOf(
-                if (GeminiSettings.hasApiKey(context)) "Kunci API sudah tersimpan terenkripsi di HP ini."
-                else "Kunci API belum diisi."
+                if (GeminiSettings.isVerified(context)) "Gemini aktif: kunci API bekerja."
+                else "Mode tinggal pakai aktif: mandor akun Muse utama, tanpa API key."
             )
         }
         AlertDialog(
             onDismissRequest = { showGemini = false },
-            title = { Text("Pengaturan Gemini") },
+            title = { Text("Pengaturan Mandor") },
             text = {
                 Column {
                     Text(
-                        "Ambil kunci gratis di Google AI Studio. Jangan aktifkan billing " +
+                        "API key Gemini itu PILIHAN saja bro. Tanpa key, akun Muse utama " +
+                            "langsung jadi mandor dan aplikasi tetap bisa dipakai. " +
+                            "Kalau mau pakai Gemini, ambil kunci gratis di Google AI Studio. Jangan aktifkan billing " +
                             "kalau mau tetap gratis. Di paket gratis, isi percakapan bisa " +
                             "dipakai Google memperbaiki produk, jadi jangan kirim data rahasia. " +
                             "Kunci disimpan terenkripsi di HP ini, tidak ikut backup.",
@@ -626,7 +663,9 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                         testStatus = "Menguji kunci..."
                         scope.launch {
                             testStatus = try {
-                                GeminiClient.testKey(context)
+                                val msg = GeminiClient.testKey(context)
+                                geminiReady = true
+                                msg
                             } catch (e: Exception) {
                                 e.message ?: "Tes gagal"
                             }

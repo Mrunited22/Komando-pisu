@@ -82,6 +82,15 @@ object GeminiSettings {
 
     fun hasApiKey(context: Context): Boolean = apiKey(context).isNotBlank()
 
+    /** Gemini hanya dipakai sesudah tes kunci berhasil; sebelum itu
+     *  KomandoPisu memakai akun Muse utama sebagai mandor, tanpa API key. */
+    fun isVerified(context: Context): Boolean =
+        hasApiKey(context) && prefs(context).getBoolean("key_verified", false)
+
+    fun setVerified(context: Context, verified: Boolean) {
+        prefs(context).edit().putBoolean("key_verified", verified).apply()
+    }
+
     fun model(context: Context): String {
         val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val saved = prefs.getString("model", DEFAULT_MODEL)?.trim()
@@ -108,19 +117,19 @@ object GeminiClient {
 
     suspend fun testKey(context: Context): String {
         val text = generate(context, "Balas singkat saja: siap")
+        GeminiSettings.setVerified(context, true)
         return "Kunci API bekerja. Gemini menjawab: ${text.take(80)}"
     }
 
-    suspend fun plan(
-        context: Context,
+    fun planPrompt(
         command: String,
-        accounts: List<Triple<String, String, String>> // slotId, label, role
-    ): GeminiPlan {
+        accounts: List<Triple<String, String, String>>
+    ): String {
         val roster = accounts.joinToString("\n") { (id, label, role) ->
             "- slotId=$id label=$label peran=${role.ifBlank { "pekerja umum" }}"
         }
-        val prompt = """
-Kamu mandor suara KomandoPisu. Bos memberi perintah singkat bahasa Indonesia.
+        return """
+Kamu mandor KomandoPisu. Bos memberi perintah singkat bahasa Indonesia.
 Daftar akun Muse pekerja:
 $roster
 
@@ -132,7 +141,12 @@ Tugasmu:
 - Balas HANYA JSON valid tanpa markdown, bentuk:
 {"reply":"kalimat laporan singkat untuk dibacakan ke bos","assignments":[{"slotId":"...","task":"..."}],"directAnswer":"jawaban langsung bila tanpa akun, kosongkan bila ada assignments"}
 """.trimIndent()
-        val raw = generate(context, prompt)
+    }
+
+    fun parsePlan(
+        raw: String,
+        accounts: List<Triple<String, String, String>>
+    ): GeminiPlan {
         val jsonText = raw.substringAfter("{").let { "{$it" }
             .substringBeforeLast("}").let { "$it}" }
         val obj = try { JSONObject(jsonText) } catch (_: Exception) {
@@ -152,6 +166,12 @@ Tugasmu:
             directAnswer = obj.optString("directAnswer")
         )
     }
+
+    suspend fun plan(
+        context: Context,
+        command: String,
+        accounts: List<Triple<String, String, String>> // slotId, label, role
+    ): GeminiPlan = parsePlan(generate(context, planPrompt(command, accounts)), accounts)
 
     suspend fun opinion(context: Context, question: String, results: String): String =
         generate(
