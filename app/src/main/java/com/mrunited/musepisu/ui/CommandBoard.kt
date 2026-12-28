@@ -37,6 +37,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.mrunited.musepisu.BrowserActivity
 import com.mrunited.musepisu.data.CookieVault
 import com.mrunited.musepisu.data.NetworkTunnel
+import com.mrunited.musepisu.data.PermissionAutoSettings
+import com.mrunited.musepisu.data.PermissionClassifier
+import com.mrunited.musepisu.data.PermissionGate
 import com.mrunited.musepisu.data.TunnelGate
 import com.mrunited.musepisu.data.TunnelLock
 import com.mrunited.musepisu.model.AccountSlot
@@ -193,6 +196,70 @@ private const val RESPONSE_JS = """
   return JSON.stringify({text:best.slice(-12000),stop:stop,limit:limit});
 })()
 """
+
+
+/**
+ * Deteksi kartu izin Muse: WAJIB ada pasangan tombol
+ * setujui+tolak dalam wadah yang sama dan teks wadah berbau izin.
+ * Tombol tunggal / tidak berhubungan tidak pernah diklik.
+ */
+private const val PERMISSION_JS = """
+(function(){
+  function visible(el){ if(!el) return false; var r=el.getBoundingClientRect(); return r.width>0 && r.height>0; }
+  function label(b){ return ((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')+' '+(b.innerText||'')).trim().toLowerCase().replace(/\s+/g,' '); }
+  var approveRe=/^(allow|approve|izinkan|setujui|allow once|izinkan sekali|yes,? allow|ya,? izinkan|approve once)\b/;
+  var denyRe=/^(deny|reject|tolak|batalkan|cancel|no,? deny|tidak)\b/;
+  var buttons=Array.prototype.slice.call(document.querySelectorAll('button,[role="button"]'))
+    .filter(function(b){ return visible(b) && !b.disabled; });
+  var approves=buttons.filter(function(b){ return approveRe.test(label(b)); });
+  var denies=buttons.filter(function(b){ return denyRe.test(label(b)); });
+  for(var i=0;i<approves.length;i++){
+    for(var j=0;j<denies.length;j++){
+      var a=approves[i], d=denies[j], node=a;
+      for(var depth=0; depth<8 && node; depth++){
+        node=node.parentElement;
+        if(node && node.contains(d)){
+          var text=(node.innerText||'').trim().replace(/\s+/g,' ');
+          if(text.length>0 && text.length<1500 &&
+             /(permission|izin|approve|allow|setujui|izinkan|request|meminta|akses)/i.test(text)){
+            return JSON.stringify({found:true,text:text.slice(0,900),
+              approve:label(a),deny:label(d)});
+          }
+          break;
+        }
+      }
+    }
+  }
+  return JSON.stringify({found:false});
+})()
+"""
+
+private fun permissionClickJs(approve: Boolean, approveLabel: String, denyLabel: String): String {
+    val target = JSONObject.quote(if (approve) approveLabel else denyLabel)
+    val other = JSONObject.quote(if (approve) denyLabel else approveLabel)
+    return """
+(function(){
+  function visible(el){ if(!el) return false; var r=el.getBoundingClientRect(); return r.width>0 && r.height>0; }
+  function label(b){ return ((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')+' '+(b.innerText||'')).trim().toLowerCase().replace(/\s+/g,' '); }
+  var buttons=Array.prototype.slice.call(document.querySelectorAll('button,[role="button"]'))
+    .filter(function(b){ return visible(b) && !b.disabled; });
+  var target=null, other=null;
+  buttons.forEach(function(b){
+    if(label(b)===$target && !target) target=b;
+    if(label(b)===$other && !other) other=b;
+  });
+  if(!target || !other) return 'not-found';
+  var node=target, paired=false;
+  for(var depth=0; depth<8 && node; depth++){
+    node=node.parentElement;
+    if(node && node.contains(other)){ paired=true; break; }
+  }
+  if(!paired) return 'not-paired';
+  target.click();
+  return 'clicked';
+})()
+""".trimIndent()
+}
 
 private fun sendJs(command: String): String {
     val quoted = JSONObject.quote(command)
@@ -378,6 +445,8 @@ internal suspend fun runCommandOnAccount(
     var deadline = System.currentTimeMillis() + 240_000L
     var lastCandidate = ""
     var stablePolls = 0
+    var lastPermissionKey = ""
+    var lastPermissionAt = 0L
     while (true) {
         delay(2_000L)
         if (TunnelLock.isLocked() &&
@@ -392,6 +461,61 @@ internal suspend fun runCommandOnAccount(
             deadline += 60_000L
             onStatus("Menunggu jawaban...")
             continue
+        }
+        // Kartu izin Muse: rutin proyek boleh otomatis (bila saklar
+        // ON), berisiko/tidak dikenal selalu tanya pengguna dulu.
+        val permRaw = unquoteJs(evalJs(webView, PERMISSION_JS))
+        val perm = try { JSONObject(permRaw) } catch (_: Exception) { JSONObject() }
+        if (perm.optBoolean("found")) {
+            val cardText = perm.optString("text")
+            val approveLabel = perm.optString("approve")
+            val denyLabel = perm.optString("deny")
+            val key = (cardText + "|" + approveLabel + "|" + denyLabel).hashCode().toString()
+            val now = System.currentTimeMillis()
+            if (key != lastPermissionKey || now - lastPermissionAt > 20_000L) {
+                lastPermissionKey = key
+                lastPermissionAt = now
+                val verdict = PermissionClassifier.classify(cardText)
+                if (verdict == PermissionClassifier.Verdict.AUTO &&
+                    PermissionAutoSettings.isOn(context)
+                ) {
+                    val clicked = unquoteJs(
+                        evalJs(webView, permissionClickJs(true, approveLabel, denyLabel))
+                    )
+                    if (clicked == "clicked") {
+                        PermissionAutoSettings.log(context, account.label, cardText)
+                        onStatus("Izin rutin proyek disetujui otomatis")
+                        deadline += 120_000L
+                        continue
+                    }
+                }
+                onStatus("Menunggu izinmu: " + cardText.take(140))
+                val approved = PermissionGate.ask(account.label, cardText)
+                when (approved) {
+                    true -> {
+                        val clicked = unquoteJs(
+                            evalJs(webView, permissionClickJs(true, approveLabel, denyLabel))
+                        )
+                        if (clicked != "clicked") {
+                            throw IllegalStateException(
+                                "Kamu mengizinkan, tapi tombol izin di Muse tidak ditemukan lagi. Buka slot untuk cek manual."
+                            )
+                        }
+                        onStatus("Diizinkan, Muse lanjut bekerja...")
+                        deadline += 120_000L
+                        continue
+                    }
+                    false -> {
+                        unquoteJs(evalJs(webView, permissionClickJs(false, approveLabel, denyLabel)))
+                        onStatus("Izin ditolak, menunggu Muse...")
+                        deadline += 60_000L
+                        continue
+                    }
+                    null -> throw IllegalStateException(
+                        "Menunggu izin terlalu lama, TIDAK disetujui otomatis: " + cardText.take(200)
+                    )
+                }
+            }
         }
         val raw = unquoteJs(evalJs(webView, RESPONSE_JS))
         val obj = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
@@ -779,6 +903,25 @@ fun CommandBoardScreen(
                         }
                     }
                 }
+            }
+            PermissionGate.pending.value?.let { pending ->
+                AlertDialog(
+                    onDismissRequest = { /* wajib pilih Izinkan/Tolak */ },
+                    title = { Text("Muse minta izin") },
+                    text = {
+                        Text(
+                            pending.accountLabel + " meminta izin:\n\n" +
+                                pending.cardText.take(600) +
+                                "\n\nIzin ini berisiko atau tidak dikenal, jadi tidak disetujui otomatis."
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = { PermissionGate.answer(true) }) { Text("Izinkan") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { PermissionGate.answer(false) }) { Text("Tolak") }
+                    }
+                )
             }
             // WebView kerja antrean: menempel 1dp supaya JS/timer hidup,
             // hasil dibaca ke kartu di atas, bukan ditonton langsung.

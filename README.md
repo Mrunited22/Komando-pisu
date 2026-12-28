@@ -1,4 +1,4 @@
-# KomandoPisu v1.0.0
+# KomandoPisu v1.0.3
 
 Aplikasi perintah suara premium: kamu bosnya, Gemini API mandornya,
 akun-akun Muse pekerjanya.
@@ -19,7 +19,7 @@ akun-akun Muse pekerjanya.
 - Saklar Kunci Luar Negeri dan Papan Komando dari Musepisu55 tetap ada.
 - Tema gelap navy-emas bawaan, pastel terang pilihan di pengaturan.
 
-## Kunci API Gemini (wajib, gratis)
+## Kunci API Gemini (pilihan, gratis)
 
 1. Buka Google AI Studio, buat API key gratis.
 2. Jangan aktifkan billing kalau mau tetap gratis; kuota habis =
@@ -45,3 +45,17 @@ Google mengubah nama/kuota model gratis.
   notifikasi.
 
 
+
+## Izin Otomatis Proyek (v1.0.3)
+
+Saklar di Pengaturan Mandor, bawaan ON. Izin rutin proyek video/
+aplikasi (file proyek, commit/push GitHub, build/test/render,
+upload/download file proyek & Drive, perintah proyek biasa)
+disetujui otomatis dan dicatat. Izin bayar/beli/transfer, hapus,
+posting, kirim pesan/email/WhatsApp, login/password/OTP/API key,
+ubah akses/berbagi publik, batalkan langganan, dan yang tidak
+dikenal TIDAK pernah otomatis: aplikasi membacakan permintaannya,
+menampilkan tombol Izinkan/Tolak, dan menerima jawaban suara
+"izinkan"/"tolak". Timeout = tidak disetujui. Deteksi kartu izin
+memakai heuristik DOM (pasangan tombol setujui+tolak); belum
+terbukti sampai tes di HP.

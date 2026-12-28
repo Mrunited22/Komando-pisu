@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,6 +68,8 @@ import com.mrunited.musepisu.data.CookieVault
 import com.mrunited.musepisu.data.GeminiClient
 import com.mrunited.musepisu.data.GeminiSettings
 import com.mrunited.musepisu.data.KomandoVoiceService
+import com.mrunited.musepisu.data.PermissionAutoSettings
+import com.mrunited.musepisu.data.PermissionGate
 import com.mrunited.musepisu.data.TunnelLock
 import com.mrunited.musepisu.model.AppState
 import com.mrunited.musepisu.ui.CommandBoardScreen
@@ -338,7 +342,16 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                 val heard = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
-                if (heard.isNotBlank()) execute(heard)
+                val heardLower = heard.lowercase(Locale("id", "ID"))
+                if (PermissionGate.isWaiting() &&
+                    (heardLower.contains("izinkan") || heardLower.contains("setujui") ||
+                        heardLower.contains("tolak") || heardLower.contains("jangan"))
+                ) {
+                    val approved = heardLower.contains("izinkan") ||
+                        heardLower.contains("setujui")
+                    PermissionGate.answer(approved)
+                    status = if (approved) "Diizinkan lewat suara" else "Ditolak lewat suara"
+                } else if (heard.isNotBlank()) execute(heard)
                 else status = "Perintah kosong, coba lagi Bos"
             }
             override fun onPartialResults(partialResults: Bundle?) {}
@@ -382,6 +395,38 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
 
     androidx.compose.runtime.LaunchedEffect(toggleMicRequest) {
         if (toggleMicRequest > 0) toggleMic()
+    }
+
+    val pendingPermission = PermissionGate.pending.value
+    androidx.compose.runtime.LaunchedEffect(pendingPermission) {
+        pendingPermission?.let {
+            speak(
+                "Bos, " + it.accountLabel + " minta izin. " + it.cardText.take(300) +
+                    ". Ini tidak disetujui otomatis. Bilang izinkan atau tolak, " +
+                    "atau tekan tombolnya."
+            )
+        }
+    }
+    if (pendingPermission != null && !showBoard) {
+        AlertDialog(
+            onDismissRequest = { /* wajib pilih Izinkan/Tolak */ },
+            title = { Text("Muse minta izin") },
+            text = {
+                Text(
+                    pendingPermission.accountLabel + " meminta izin:\n\n" +
+                        pendingPermission.cardText.take(600) +
+                        "\n\nIzin ini berisiko atau tidak dikenal, jadi tidak " +
+                        "disetujui otomatis. Kamu juga bisa tekan mikrofon lalu " +
+                        "bilang \"izinkan\" atau \"tolak\"."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { PermissionGate.answer(true) }) { Text("Izinkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { PermissionGate.answer(false) }) { Text("Tolak") }
+            }
+        )
     }
 
     if (showBoard) {
@@ -595,7 +640,7 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
             onDismissRequest = { showGemini = false },
             title = { Text("Pengaturan Mandor") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         "API key Gemini itu PILIHAN saja bro. Tanpa key, akun Muse utama " +
                             "langsung jadi mandor dan aplikasi tetap bisa dipakai. " +
@@ -649,6 +694,34 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                             AppTheme.set(context, dark)
                             saveState(appState.copy(darkMode = dark, darkModeSet = true))
                         })
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    var autoPermOn by remember {
+                        mutableStateOf(PermissionAutoSettings.isOn(context))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Izin Otomatis Proyek", Modifier.weight(1f))
+                        Switch(checked = autoPermOn, onCheckedChange = { on ->
+                            autoPermOn = on
+                            PermissionAutoSettings.setOn(context, on)
+                        })
+                    }
+                    Text(
+                        "Boleh otomatis: baca/edit/buat file proyek, commit/push GitHub, " +
+                            "build/test/render video atau aplikasi, upload/download file " +
+                            "proyek & Drive, jalankan perintah proyek biasa.\n" +
+                            "Tetap tanya kamu dulu: bayar/beli/transfer, hapus, posting, " +
+                            "kirim pesan/email/WhatsApp, login/password/OTP/API key, " +
+                            "ubah akses/berbagi publik, batalkan langganan, dan izin " +
+                            "yang tidak dikenal. Kalau ragu, aplikasi bertanya, " +
+                            "tidak menyetujui sendiri.",
+                        fontSize = 12.sp
+                    )
+                    val permLog = PermissionAutoSettings.recentLog(context)
+                    if (permLog.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Izin otomatis terakhir:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        permLog.forEach { Text("• " + it, fontSize = 11.sp) }
                     }
                 }
             },
