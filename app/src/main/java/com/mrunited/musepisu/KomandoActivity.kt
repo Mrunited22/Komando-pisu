@@ -102,7 +102,13 @@ class KomandoActivity : ComponentActivity() {
         val state = vault.loadState()
         // Premium navy default; pastel terang pilihan di pengaturan tema.
         AppTheme.init(this, if (state.darkModeSet) state.darkMode else true)
-        TunnelLock.init(this, state.lockSwitchOn)
+        // TunnelLock tidak punya init(): ikuti pola MainActivity.
+        TunnelLock.syncFromPrefs(this)
+        if (BuildConfig.HAS_LOCK_SWITCH && state.lockSwitchSet &&
+            state.lockSwitchOn != TunnelLock.switchOn()
+        ) {
+            TunnelLock.setSwitch(this, state.lockSwitchOn)
+        }
         if (intent?.getBooleanExtra(EXTRA_TOGGLE_MIC, false) == true) toggleMicRequest++
         ContextCompat.registerReceiver(
             this, micReceiver,
@@ -161,7 +167,10 @@ private fun KomandoScreen(vault: CookieVault, toggleMicRequest: Int) {
                 engine?.language = Locale("id", "ID")
             }
         }
-        engine
+        // engine ditangkap callback di atas, jadi Kotlin tidak bisa
+        // smart-cast ke non-null; tanpa !! tts bertipe TextToSpeech?
+        // dan semua tts.setSpeechRate/speak/stop gagal compile.
+        engine!!
     }
     fun speak(text: String) {
         if (text.isBlank()) return

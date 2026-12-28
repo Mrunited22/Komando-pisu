@@ -32,13 +32,17 @@ class KomandoVoiceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL, "KomandoPisu Headset",
-                NotificationManager.IMPORTANCE_LOW
+        // NotificationChannel API 26+, minSdk 24: wajib dijaga
+        // (lint NewApi + crash di Android 7).
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL, "KomandoPisu Headset",
+                    NotificationManager.IMPORTANCE_LOW
+                )
             )
-        )
+        }
         mediaSession = MediaSession(this, "KomandoPisu").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
