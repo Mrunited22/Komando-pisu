@@ -43,3 +43,4 @@ Google mengubah nama/kuota model gratis.
   kualitas tergantung HP dan sinyal.
 - Tombol headset tergantung headset/Android; cadangan widget dan
   notifikasi.
+
