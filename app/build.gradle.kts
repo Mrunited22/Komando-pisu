@@ -11,8 +11,8 @@ android {
         applicationId = "com.mrunited.komandopisu"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         resValue("string", "app_name", "KomandoPisu")
         buildConfigField("boolean", "IS_SECOND", "false")
         buildConfigField("boolean", "IS_TUNNEL_ONLY", "false")

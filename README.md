@@ -30,7 +30,7 @@ akun-akun Muse pekerjanya.
    Kunci tersimpan terenkripsi Android Keystore di HP ini saja,
    tidak ikut backup, jangan kirim kunci ke chat.
 
-Model bawaan `gemini-3.8-flash`, bisa diganti di pengaturan bila
+Model bawaan `gemini-helium` lewat Interactions API (jalur curl quickstart AI Studio), bisa diganti di pengaturan bila
 Google mengubah nama/kuota model gratis.
 
 ## Batas jujur
